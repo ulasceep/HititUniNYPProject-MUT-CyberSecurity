@@ -277,3 +277,115 @@ class NetworkDeviceAsset(AssetBase):
             criticality=data.get("criticality", "high"),
             status=data.get("status", "active"),
         )
+# Varlik yonetimi is kurallarini ve raporlama islemlerini yuruten servis sinifi
+class AssetService:
+    # Servisi bagimli oldugu repository nesnesiyle baslatir
+    def __init__(self, repository):
+        if repository is None:
+            raise ValueError("AssetService icin gecerli bir repository gereklidir.")
+        self._repository = repository
+
+    # Envantere yeni bir varlik ekler ve eklenen nesneyi dondurur
+    def add_asset(self, asset: AssetBase) -> AssetBase:
+        if not isinstance(asset, AssetBase):
+            raise TypeError("Sadece AssetBase turevi varliklar eklenebilir.")
+        self._repository.add(asset)
+        return asset
+
+    # Verilen ID'ye sahip varligin izin verilen alanlarini gunceller
+    def update_asset(self, asset_id: str, **updates) -> AssetBase:
+        asset = self._get_existing_asset(asset_id)
+        if not updates:
+            raise ValueError("Guncelleme icin en az bir alan belirtilmelidir.")
+        forbidden_fields = {"asset_id", "created_at"}
+        for field, value in updates.items():
+            if field in forbidden_fields:
+                raise ValueError(f"Bu alan sonradan guncellenemez: {field}")
+            if not hasattr(asset, field):
+                raise AttributeError(f"Varlikta boyle bir ozellik bulunamadi: {field}")
+            setattr(asset, field, value)
+        self._repository.update(asset)
+        return asset
+
+    # Verilen ID'ye sahip varligi envanterden kaldirir
+    def remove_asset(self, asset_id: str) -> AssetBase:
+        self._get_existing_asset(asset_id)
+        return self._repository.delete(asset_id)
+
+    # Guvenlik ihlali durumunda varligi agdan izole eder
+    def isolate_asset(self, asset_id: str) -> AssetBase:
+        asset = self._get_existing_asset(asset_id)
+        asset.isolate()
+        self._repository.update(asset)
+        return asset
+
+    # Izole edilmis varligi tekrar aktif duruma geri alir
+    def restore_asset(self, asset_id: str) -> AssetBase:
+        asset = self._get_existing_asset(asset_id)
+        asset.activate()
+        self._repository.update(asset)
+        return asset
+
+    # Kullanimi sonlanan varligi emekli (retired) durumuna alir
+    def retire_asset(self, asset_id: str) -> AssetBase:
+        asset = self._get_existing_asset(asset_id)
+        asset.status = "retired"
+        self._repository.update(asset)
+        return asset
+
+    # Belirtilen sorumlu birime ait tum varliklari listeler
+    def list_by_unit(self, owner_unit: str) -> list:
+        return self._repository.filter_by_unit(owner_unit)
+
+    # Kritiklik duzeyi yuksek (high) olan tum varliklari listeler
+    def list_critical_assets(self) -> list:
+        return self._repository.filter_by_criticality("high")
+
+    # Su anda agdan izole edilmis tum varliklari listeler
+    def list_isolated_assets(self) -> list:
+        return self._repository.filter_by_status("isolated")
+
+    # Verilen varligin risk puanini cok bicimlilik ile hesaplar
+    def calculate_asset_risk(self, asset_id: str) -> float:
+        asset = self._get_existing_asset(asset_id)
+        return asset.calculate_risk_score()
+
+    # Tum envanterdeki varliklarin ortalama risk puanini cok bicimlilik ile hesaplar
+    def calculate_average_risk(self) -> float:
+        assets = self._repository.get_all()
+        if not assets:
+            return 0.0
+        total_score = sum(asset.calculate_risk_score() for asset in assets)
+        return round(total_score / len(assets), 2)
+
+    # Belirlenen esik degerin uzerinde risk puani tasiyan varliklari dondurur
+    def get_highest_risk_assets(self, threshold: float = 70.0) -> list:
+        if isinstance(threshold, bool) or not isinstance(threshold, (int, float)):
+            raise ValueError("Risk esik degeri sayisal olmalidir.")
+        high_risk = [asset for asset in self._repository.get_all() if asset.calculate_risk_score() >= threshold]
+        return sorted(high_risk, key=lambda item: item.calculate_risk_score(), reverse=True)
+
+    # Envanterdeki tum varliklarin ozet metinlerini cok bicimlilik ile uretir
+    def generate_inventory_summaries(self) -> list:
+        return [asset.get_asset_summary() for asset in self._repository.get_all()]
+
+    # Belirli bir birimin varlik sayisi ve risk istatistiklerini raporlar
+    def get_unit_risk_report(self, owner_unit: str) -> dict:
+        unit_assets = self.list_by_unit(owner_unit)
+        if not unit_assets:
+            return {"owner_unit": owner_unit, "total_assets": 0, "isolated_count": 0, "average_risk": 0.0}
+        isolated_count = sum(1 for asset in unit_assets if asset.status == "isolated")
+        avg_risk = round(sum(asset.calculate_risk_score() for asset in unit_assets) / len(unit_assets), 2)
+        return {
+            "owner_unit": owner_unit,
+            "total_assets": len(unit_assets),
+            "isolated_count": isolated_count,
+            "average_risk": avg_risk,
+        }
+
+    # ID ile varligi bulur, kayitli degilse KeyError firlatir
+    def _get_existing_asset(self, asset_id: str) -> AssetBase:
+        asset = self._repository.get_by_id(asset_id)
+        if asset is None:
+            raise KeyError(f"Varlik bulunamadi: {asset_id}")
+        return asset
