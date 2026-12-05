@@ -271,4 +271,126 @@ class UnauthorizedAccessIncident(IncidentBase):
             closed_at=data.get("closed_at"),
             status=data.get("status", "new"),
         )
-    
+# Guvenlik olaylarinin yasam dongusunu ve onceliklendirme kurallarini yuruten servis sinifi
+# 
+class IncidentService:
+    PRIORITY_ORDER = {"critical": 4, "high": 3, "medium": 2, "low": 1}
+
+    # Servisi olay deposu ve istege bagli varlik deposuyla baslatir
+    def __init__(self, repository, asset_repository=None):
+        if repository is None:
+            raise ValueError("IncidentService icin gecerli bir repository gereklidir.")
+        self._repository = repository
+        self._asset_repository = asset_repository
+
+    # Yeni bir olay kaydi acar ve varlik deposu bagliysa varlik kritikligine gore oncelik belirler
+    def report_incident(self, incident: IncidentBase) -> IncidentBase:
+        if not isinstance(incident, IncidentBase):
+            raise TypeError("Sadece IncidentBase turevi olaylar eklenebilir.")
+        if self._asset_repository is not None:
+            asset = self._asset_repository.get_by_id(incident.asset_id)
+            if asset is None:
+                raise KeyError(f"Envanterde bulunmayan varlik icin olay acilamaz: {incident.asset_id}")
+            incident.calculate_priority(asset.criticality)
+        self._repository.add(incident)
+        return incident
+
+    # Verilen ID'ye sahip olayin izin verilen alanlarini gunceller
+    def update_incident(self, incident_id: str, **updates) -> IncidentBase:
+        incident = self._get_existing_incident(incident_id)
+        if not updates:
+            raise ValueError("Guncelleme icin en az bir alan belirtilmelidir.")
+        forbidden_fields = {"incident_id", "asset_id", "opened_at"}
+        for field, value in updates.items():
+            if field in forbidden_fields:
+                raise ValueError(f"Bu alan sonradan guncellenemez: {field}")
+            if not hasattr(incident, field):
+                raise AttributeError(f"Olayda boyle bir ozellik bulunamadi: {field}")
+            setattr(incident, field, value)
+        self._repository.update(incident)
+        return incident
+
+    # Verilen ID'ye sahip olay kaydini sistemden siler
+    def remove_incident(self, incident_id: str) -> IncidentBase:
+        self._get_existing_incident(incident_id)
+        return self._repository.delete(incident_id)
+
+    # Olayi inceleme asamasina (investigating) alir
+    def start_investigation(self, incident_id: str) -> IncidentBase:
+        incident = self._get_existing_incident(incident_id)
+        incident.start_investigation()
+        self._repository.update(incident)
+        return incident
+
+    # Olayi kontrol altina alindi (contained) olarak isaretler
+    def contain_incident(self, incident_id: str) -> IncidentBase:
+        incident = self._get_existing_incident(incident_id)
+        incident.mark_contained()
+        self._repository.update(incident)
+        return incident
+
+    # Olayi kapatir ve kapanis zamanini kaydeder
+    def close_incident(self, incident_id: str, closed_at: str = None) -> IncidentBase:
+        incident = self._get_existing_incident(incident_id)
+        incident.close_incident(closed_at)
+        self._repository.update(incident)
+        return incident
+
+    # Belirli bir varliga ait tum olaylari listeler
+    def list_by_asset(self, asset_id: str) -> list:
+        return self._repository.filter_by_asset(asset_id)
+
+    # Belirtilen oncelik seviyesindeki olaylari listeler
+    def list_by_priority(self, priority: str) -> list:
+        return self._repository.filter_by_priority(priority)
+
+    # Kapatilmamis tum aktif olaylari oncelik sirasina gore dondurur
+    def get_prioritized_open_incidents(self) -> list:
+        open_incidents = self._repository.filter_open_incidents()
+        return sorted(open_incidents, key=lambda item: self.PRIORITY_ORDER.get(item.priority, 0), reverse=True)
+
+    # Varlik deposu bagliysa tum acik olaylarin onceliklerini cok bicimlilik ile yeniden hesaplar
+    def recalculate_open_priorities(self) -> int:
+        if self._asset_repository is None:
+            raise RuntimeError("Oncelik yeniden hesaplamasi icin varlik deposu bagli olmalidir.")
+        updated_count = 0
+        for incident in self._repository.filter_open_incidents():
+            asset = self._asset_repository.get_by_id(incident.asset_id)
+            if asset is not None:
+                incident.calculate_priority(asset.criticality)
+                self._repository.update(incident)
+                updated_count += 1
+        return updated_count
+
+    # Kapatilmis olaylarin ortalama cozulme suresini saat cinsinden hesaplar
+    def calculate_average_resolution_hours(self) -> float:
+        closed_incidents = self._repository.filter_by_status("closed")
+        if not closed_incidents:
+            return 0.0
+        total_hours = sum(inc.get_duration_hours() for inc in closed_incidents)
+        return round(total_hours / len(closed_incidents), 2)
+
+    # Tum olaylarin ozet metinlerini cok bicimlilik ile uretir
+    def generate_incident_summaries(self) -> list:
+        return [inc.get_incident_summary() for inc in self._repository.get_all()]
+
+    # Belirli bir varligin olay istatistiklerini ozet sozluk olarak dondurur
+    def get_asset_incident_report(self, asset_id: str) -> dict:
+        incidents = self.list_by_asset(asset_id)
+        if not incidents:
+            return {"asset_id": asset_id, "total": 0, "open_count": 0, "critical_count": 0}
+        open_count = sum(1 for inc in incidents if inc.status != "closed")
+        critical_count = sum(1 for inc in incidents if inc.priority == "critical")
+        return {
+            "asset_id": asset_id,
+            "total": len(incidents),
+            "open_count": open_count,
+            "critical_count": critical_count,
+        }
+
+    # ID ile olayi bulur, kayitli degilse KeyError firlatir
+    def _get_existing_incident(self, incident_id: str) -> IncidentBase:
+        incident = self._repository.get_by_id(incident_id)
+        if incident is None:
+            raise KeyError(f"Olay bulunamadi: {incident_id}")
+        return incident
