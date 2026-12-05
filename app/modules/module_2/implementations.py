@@ -251,3 +251,116 @@ class WeakPasswordVulnerability(VulnerabilityBase):
             mfa_enabled=data.get("mfa_enabled", False),
             status=data.get("status", "open"),
         )
+# Zafiyet yonetimi is kurallarini ve onceliklendirme islemlerini yuruten servis sinifi
+class VulnerabilityService:
+    # Servisi zafiyet deposu ve istege bagli varlik deposuyla baslatir
+    def __init__(self, repository, asset_repository=None):
+        if repository is None:
+            raise ValueError("VulnerabilityService icin gecerli bir repository gereklidir.")
+        self._repository = repository
+        self._asset_repository = asset_repository
+
+    # Yeni bir zafiyet kaydi acar ve varlik deposu bagliysa varligin varligini dogrular
+    def report_vulnerability(self, vulnerability: VulnerabilityBase) -> VulnerabilityBase:
+        if not isinstance(vulnerability, VulnerabilityBase):
+            raise TypeError("Sadece VulnerabilityBase turevi zafiyetler eklenebilir.")
+        if self._asset_repository is not None and not self._asset_repository.exists(vulnerability.asset_id):
+            raise KeyError(f"Envanterde bulunmayan varliga zafiyet acilamaz: {vulnerability.asset_id}")
+        self._repository.add(vulnerability)
+        return vulnerability
+
+    # Verilen ID'ye sahip zafiyetin izin verilen alanlarini gunceller
+    def update_vulnerability(self, vuln_id: str, **updates) -> VulnerabilityBase:
+        vuln = self._get_existing_vulnerability(vuln_id)
+        if not updates:
+            raise ValueError("Guncelleme icin en az bir alan belirtilmelidir.")
+        forbidden_fields = {"vuln_id", "asset_id", "created_at"}
+        for field, value in updates.items():
+            if field in forbidden_fields:
+                raise ValueError(f"Bu alan sonradan guncellenemez: {field}")
+            if not hasattr(vuln, field):
+                raise AttributeError(f"Zafiyette boyle bir ozellik bulunamadi: {field}")
+            setattr(vuln, field, value)
+        self._repository.update(vuln)
+        return vuln
+
+    # Verilen ID'ye sahip zafiyet kaydini sistemden siler
+    def remove_vulnerability(self, vuln_id: str) -> VulnerabilityBase:
+        self._get_existing_vulnerability(vuln_id)
+        return self._repository.delete(vuln_id)
+
+    # Zafiyeti giderme asamasina (in_fix) alir
+    def start_remediation(self, vuln_id: str) -> VulnerabilityBase:
+        vuln = self._get_existing_vulnerability(vuln_id)
+        vuln.start_fix()
+        self._repository.update(vuln)
+        return vuln
+
+    # Zafiyeti giderildi (fixed) olarak kapatir
+    def mark_as_fixed(self, vuln_id: str) -> VulnerabilityBase:
+        vuln = self._get_existing_vulnerability(vuln_id)
+        vuln.mark_fixed()
+        self._repository.update(vuln)
+        return vuln
+
+    # Riskin kurum tarafindan kabul edildigini isaretler (accepted)
+    def accept_risk(self, vuln_id: str) -> VulnerabilityBase:
+        vuln = self._get_existing_vulnerability(vuln_id)
+        if vuln.status == "fixed":
+            raise RuntimeError("Giderilmis bir zafiyet risk kabul durumuna cekilemez.")
+        vuln.status = "accepted"
+        self._repository.update(vuln)
+        return vuln
+
+    # Belirli bir varliga ait tum zafiyetleri listeler
+    def list_by_asset(self, asset_id: str) -> list:
+        return self._repository.filter_by_asset(asset_id)
+
+    # Belirlenen onem puaninin uzerindeki acik zafiyetleri listeler
+    def list_high_severity(self, min_score: float = 7.0) -> list:
+        high_vulns = self._repository.filter_by_min_severity(min_score)
+        return [vuln for vuln in high_vulns if vuln.status in ("open", "in_fix")]
+
+    # Son teslim tarihi gecmis tum acik zafiyetleri dondurur
+    def list_overdue_vulnerabilities(self) -> list:
+        return self._repository.filter_overdue()
+
+    # Tum zafiyetlerin oncelik puanlarini cok bicimlilik ile hesaplayip siralar
+    def get_prioritized_queue(self) -> list:
+        active_vulns = [v for v in self._repository.get_all() if v.status in ("open", "in_fix")]
+        return sorted(active_vulns, key=lambda item: item.calculate_priority_score(), reverse=True)
+
+    # Tum zafiyetlerin ortalama oncelik puanini cok bicimlilik ile hesaplar
+    def calculate_average_priority(self) -> float:
+        vulns = self._repository.get_all()
+        if not vulns:
+            return 0.0
+        total = sum(vuln.calculate_priority_score() for vuln in vulns)
+        return round(total / len(vulns), 2)
+
+    # Tum zafiyetlerin ozet metinlerini cok bicimlilik ile uretir
+    def generate_vulnerability_summaries(self) -> list:
+        return [vuln.get_vulnerability_summary() for vuln in self._repository.get_all()]
+
+    # Belirli bir varligin zafiyet istatistiklerini ozet sozluk olarak dondurur
+    def get_asset_vulnerability_report(self, asset_id: str) -> dict:
+        vulns = self.list_by_asset(asset_id)
+        if not vulns:
+            return {"asset_id": asset_id, "total": 0, "open_count": 0, "overdue_count": 0, "max_priority": 0.0}
+        open_count = sum(1 for v in vulns if v.status in ("open", "in_fix"))
+        overdue_count = sum(1 for v in vulns if v.is_overdue())
+        max_priority = max(v.calculate_priority_score() for v in vulns)
+        return {
+            "asset_id": asset_id,
+            "total": len(vulns),
+            "open_count": open_count,
+            "overdue_count": overdue_count,
+            "max_priority": max_priority,
+        }
+
+    # ID ile zafiyeti bulur, kayitli degilse KeyError firlatir
+    def _get_existing_vulnerability(self, vuln_id: str) -> VulnerabilityBase:
+        vuln = self._repository.get_by_id(vuln_id)
+        if vuln is None:
+            raise KeyError(f"Zafiyet bulunamadi: {vuln_id}")
+        return vuln
