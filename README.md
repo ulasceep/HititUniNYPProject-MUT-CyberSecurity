@@ -1,34 +1,38 @@
-# Siber Güvenlik Olay Yönetim Sistemi (Cyber Security Incident Management System)
+# Siber Güvenlik Olay Yönetim Sistemi (MUT-CyberSecurity)
 
-**Ekip Adı:** MUT-CyberSec  
-**Ders:** Hitit Üniversitesi — Bilgisayar Mühendisliği Bölümü — Nesne Yönelimli Programlama (NYP)  
-**Proje Konusu:** Bir kurumun bilişim varlıklarını, bu varlıklardaki güvenlik zafiyetlerini ve siber güvenlik olaylarının önceliklendirme ile yaşam döngüsü süreçlerini simülasyon ortamında nesne yönelimli programlama prensipleriyle takip eden yönetim sistemi.
+Hitit Üniversitesi Bilgisayar Mühendisliği **Nesne Yönelimli Programlama (NYP)** dersi kapsamında geliştirilen, üç modüllü entegre siber güvenlik varlık, zafiyet ve olay yönetim platformudur.
 
----
+## Proje Ekibi ve Modül Dağılımı
 
-## Ekip Üyeleri ve Modül Dağılımı
+| Ekip Üyesi | GitHub | Sorumlu Olduğu Modül |
+| :--- | :--- | :--- |
+| **Ulaş Çepni** | `ulasceep` | **Modül 1:** Varlık Yönetimi (`module_1`) ve Ana Entegrasyon (`main.py`) |
+| **Metehan Argun** | `meteargunn` | **Modül 2:** Zafiyet Yönetimi (`module_2`) ve Entegrasyon Testleri |
+| **Tunahan Çelik** | `tunahancelik19` | **Modül 3:** Güvenlik Olayı Yönetimi (`module_3`) ve Dokümantasyon |
 
-* **Ulaş Çepni** — **Modül 1: Varlık Yönetim Modülü (`asset`)** → `app/modules/module_1`
-* **Mete Argun** — **Modül 2: Zafiyet Yönetim Modülü (`vulnerability`)** → `app/modules/module_2`
-* **Tunahan Çelik** — **Modül 3: Olay Yönetim Modülü (`incident`)** → `app/modules/module_3`
+## Mimari ve NYP Prensipleri
 
----
+Her modül aynı katmanlı mimariyle tasarlanmıştır:
+* **Soyutlama ve Kalıtım (`base.py` & `implementations.py`):** Temel soyut sınıflar (`AssetBase`, `VulnerabilityBase`, `IncidentBase`) ve bunlardan türetilen alt sınıflar (Sunucu, İş İstasyonu, Ağ Cihazı; Yazılım, Yapılandırma, Zayıf Parola Zafiyetleri; Malware, Phishing, Yetkisiz Erişim Olayları).
+* **Kapsülleme (Encapsulation):** Property doğrulamaları ile IP adresi, önem puanı, e-posta formatı ve yaşam döngüsü durum geçişlerinin kontrolü.
+* **Çok Biçimlilik (Polymorphism):** Her alt sınıfın kendi risk puanı (`calculate_risk_score`), öncelik puanı (`calculate_priority_score` / `calculate_priority`) ve özet metni üretmesi.
+* **Veri Kalıcılığı (`repository.py`):** JSON formatında kaydetme ve geri yükleme desteği.
+* **İş Kuralları ve Entegrasyon (`Service` sınıfları):** Envanterde bulunmayan varlığa zafiyet/olay açılmasının engellenmesi ve kritik olaylarda varlığın otomatik izole edilmesi.
+* **Denetim ve Raporlama (`reporting.py`):** İşlem geçmişi kaydı (`AuditLog`), özel hata sınıfları ve metin/JSON yönetici raporları.
 
-## Modüller Arası Entegrasyon Senaryosu (`main.py`)
+## Klasör Yapısı
 
-Ekibimiz 3 kişilik olduğu için entegrasyon senaryosu seçilen 3 modül arasındaki ortak adımları uygular:
-1. **Adım 1 (`asset`):** Kurum envanterine sunucu, iş istasyonu ve ağ cihazı varlıkları eklenir.
-2. **Adım 2 (`vulnerability` → `asset`):** Envanterde kayıtlı varlıklar için zafiyet kaydı açılır; envanterde bulunmayan bir varlığa zafiyet kaydı açılması engellenir.
-3. **Adım 3 (`incident` → `asset`):** İlgili varlık üzerinde oluşan güvenlik olayı kaydedilir ve olayın önceliği, varlığın kritiklik düzeyine (`low`, `medium`, `high`) göre hesaplanır.
-
----
-
-## Bağımlılıklar ve Kurulum
-
-* **Python Sürümü:** Python 3.10 veya üzeri
-* **Ek Kütüphaneler:** Proje yalnızca Python standart kütüphanelerini (`abc`, `datetime`, `json`, `unittest` vb.) kullanmaktadır. Harici bir kütüphane kurulumu gerekmemektedir.
-
-Projeyi yerel bilgisayarınıza indirmek için:
-```bash
-git clone [https://github.com/ulasceep/HititUniNYPProject-MUT-CyberSecurity.git](https://github.com/ulasceep/HititUniNYPProject-MUT-CyberSecurity.git)
-cd HititUniNYPProject-MUT-CyberSecurity
+```text
+HititUniNYPProject-MUT-CyberSecurity/
+├── app/
+│   └── modules/
+│       ├── module_1/   # Varlık Yönetimi (base, implementations, repository, reporting, demo)
+│       ├── module_2/   # Zafiyet Yönetimi (base, implementations, repository, reporting, demo)
+│       └── module_3/   # Olay Yönetimi (base, implementations, repository, reporting, demo)
+├── tests/
+│   ├── test_module_1.py
+│   ├── test_module_2.py
+│   ├── test_module_3.py
+│   └── test_integration.py
+├── main.py             # Üç modülü birleştiren etkileşimli konsol uygulaması
+└── README.md
