@@ -1,0 +1,7 @@
+Ekip No ve Ekip Adı: [EKİP_NO] - MUT
+GitHub Repo: https://github.com/ulasceep/HititUniNYPProject-MUT-CyberSecurity
+
+Ekip Üyeleri:
+1. Ulaş Çepni - ulasceep
+2. Metehan Argun - meteargunn
+3. Tunahan Çelik - tunahancelik19
