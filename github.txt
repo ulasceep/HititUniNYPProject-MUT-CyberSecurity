@@ -1,4 +1,4 @@
-Ekip No ve Ekip Adı: [EKİP_NO] - MUT
+Ekip No ve Ekip Adı: 21 - MUT
 GitHub Repo: https://github.com/ulasceep/HititUniNYPProject-MUT-CyberSecurity
 
 Ekip Üyeleri:
